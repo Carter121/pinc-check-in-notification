@@ -1,0 +1,15 @@
+{
+  "name": "pinc-check-in",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "format": "prettier --write ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "prettier": "^3.9.5"
+  }
+}
