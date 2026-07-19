@@ -1,12 +1,13 @@
 // ==UserScript==
-// @name         New Arrivals Notification
+// @name         New Arrivals Changes
 // @namespace    com.cartercarling.pinc-check-in-notification
-// @version      1.0.1
+// @version      1.0.2
 // @description  Sends a desktop notification when new arrivals check in on PINC Solutions
 // @author       Carter
 // @match        https://abs-slc.pincsolutions.com/shipments*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=pincsolutions.com
 // @grant        GM_notification
+// @grant        GM_addStyle
 // @updateURL    https://carter121.github.io/pinc-check-in-notification/pinc-check-in-notification.user.js
 // @downloadURL  https://carter121.github.io/pinc-check-in-notification/pinc-check-in-notification.user.js
 // ==/UserScript==
@@ -19,7 +20,7 @@
   const LOG_PREFIX = '[check-in]';
 
   //* Set to false to silence the routine per-poll logs (warnings and errors still print)
-  const DEBUG = true;
+  const DEBUG = false;
 
   const log = (...args) => DEBUG && console.log(LOG_PREFIX, ...args);
   const warn = (...args) => console.warn(LOG_PREFIX, ...args);
@@ -41,6 +42,8 @@
       'GM_notification is not available. Check that @grant GM_notification is present and the userscript manager is running.',
     );
   }
+
+  applyTableStyling();
 
   //* Load initial shipments so we don't notify for existing shipments
   const initialShipments = await getShipments('initial load');
@@ -148,6 +151,36 @@
       );
       return [];
     }
+  }
+
+  //* Zebra-stripe the arrivals table so rows are easier to scan.
+  function applyTableStyling() {
+    const className = 'custom-table-colors';
+
+    GM_addStyle(`
+      tbody.${className} {
+        background-color: #ffffff;
+      }
+
+      tbody.${className} tr:nth-child(even) {
+        background-color: #e0e0e0 !important;
+      }
+    `);
+
+    const tableEl = document.querySelector('.grid-table');
+    if (!tableEl) {
+      warn('Table styling skipped: no .grid-table element found');
+      return;
+    }
+
+    const tbodyEl = tableEl.querySelector('tbody');
+    if (!tbodyEl) {
+      warn('Table styling skipped: .grid-table has no tbody');
+      return;
+    }
+
+    tbodyEl.classList.add(className);
+    log('Applied table styling');
   }
 
   function notify(num) {
