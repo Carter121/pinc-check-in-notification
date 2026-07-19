@@ -2,7 +2,7 @@
 // @name         New Arrivals Changes
 // @namespace    com.cartercarling.pinc-check-in-notification
 // @version      1.0.2
-// @description  Quality-of-life fixes for the PINC Solutions shipments page (check-in notifications, table styling, and more)
+// @description  Quality-of-life fixes for the PINC shipments page (check-in notifications, table styling, and more)
 // @author       Carter
 // @match        https://abs-slc.pincsolutions.com/shipments*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=pincsolutions.com
