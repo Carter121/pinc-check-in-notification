@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         New Arrivals Changes
 // @namespace    com.cartercarling.pinc-check-in-notification
-// @version      1.0.2
+// @version      1.1.0
 // @description  Quality-of-life fixes for the PINC shipments page (check-in notifications, table styling, and more)
 // @author       Carter
 // @match        https://abs-slc.pincsolutions.com/shipments*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=pincsolutions.com
 // @grant        GM_notification
 // @grant        GM_addStyle
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @updateURL    https://carter121.github.io/pinc-check-in-notification/pinc-check-in-notification.user.js
 // @downloadURL  https://carter121.github.io/pinc-check-in-notification/pinc-check-in-notification.user.js
 // ==/UserScript==
@@ -36,21 +38,230 @@
   //* Feature registry & bootstrap
   //*
   //* To add a new site fix: write an init function below, then list it here.
+  //* Each init may return a cleanup function; that is what makes the feature
+  //* toggleable at runtime. Features without a cleanup still work, but turning
+  //* them off only takes effect on the next page load.
   //* Each feature runs independently, so one throwing won't stop the others.
   //* ===========================================================================
 
-  const FEATURES = [initCheckInNotifications, initTableStyling];
+  const FEATURES = [
+    {
+      id: 'check-in-notifications',
+      label: 'Check-in notifications',
+      init: initCheckInNotifications,
+    },
+    {
+      id: 'table-striping',
+      label: 'Table striping',
+      init: initTableStyling,
+    },
+  ];
+
+  //* Per-feature runtime state: generation counter guards against rapid
+  //* on/off/on toggling while an async init is still starting up
+  const featureStates = new Map();
+
+  function storageKey(featureId) {
+    return `feature-enabled:${featureId}`;
+  }
+
+  function isFeatureEnabled(featureId) {
+    //* Features default to on so a fresh install behaves like before
+    return GM_getValue(storageKey(featureId), true);
+  }
+
+  async function setFeatureRunning(feature, enabled) {
+    let state = featureStates.get(feature.id);
+    if (!state) {
+      state = { generation: 0, cleanup: null };
+      featureStates.set(feature.id, state);
+    }
+
+    state.generation++;
+    const generation = state.generation;
+
+    if (state.cleanup) {
+      try {
+        state.cleanup();
+      } catch (err) {
+        console.error(`[bootstrap] ${feature.id} cleanup failed`, err);
+      }
+      state.cleanup = null;
+    }
+
+    if (!enabled) return;
+
+    try {
+      const cleanup = await feature.init();
+
+      //* If the feature was toggled again while init was in flight, this
+      //* activation is stale; undo it immediately instead of storing it
+      if (state.generation !== generation) {
+        if (typeof cleanup === 'function') cleanup();
+        return;
+      }
+
+      state.cleanup = typeof cleanup === 'function' ? cleanup : null;
+    } catch (err) {
+      console.error(`[bootstrap] ${feature.id} failed`, err);
+    }
+  }
 
   for (const feature of FEATURES) {
-    try {
-      const result = feature();
-      //* Async features surface late failures via a rejected promise
-      if (result instanceof Promise) {
-        result.catch((err) => console.error(`[bootstrap] ${feature.name} failed`, err));
-      }
-    } catch (err) {
-      console.error(`[bootstrap] ${feature.name} failed`, err);
+    if (isFeatureEnabled(feature.id)) {
+      setFeatureRunning(feature, true);
     }
+  }
+
+  initSettingsPanel();
+
+  //* ===========================================================================
+  //* Settings panel: fixed gear button that expands into per-feature toggles.
+  //* Lives in a Shadow DOM so page CSS can't affect it and vice versa, and uses
+  //* position: fixed so it is reachable without scrolling.
+  //* ===========================================================================
+
+  function initSettingsPanel() {
+    const { log } = createLogger('settings');
+
+    const host = document.createElement('div');
+    host.id = 'pinc-userscript-settings';
+    //* Max z-index so page overlays can't cover the button
+    host.style.cssText = 'position: fixed; bottom: 16px; right: 16px; z-index: 2147483647;';
+
+    const shadow = host.attachShadow({ mode: 'closed' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      :host {
+        all: initial;
+      }
+
+      * {
+        box-sizing: border-box;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+
+      .gear-button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border: 1px solid rgba(0, 0, 0, 0.15);
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.85);
+        color: #555;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        opacity: 0.6;
+        transition: opacity 0.15s ease;
+      }
+
+      .gear-button:hover,
+      .gear-button.open {
+        opacity: 1;
+      }
+
+      .panel {
+        position: absolute;
+        bottom: 44px;
+        right: 0;
+        min-width: 220px;
+        padding: 10px 12px;
+        border: 1px solid rgba(0, 0, 0, 0.15);
+        border-radius: 8px;
+        background: #ffffff;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+        display: none;
+      }
+
+      .panel.open {
+        display: block;
+      }
+
+      .panel-title {
+        margin: 0 0 8px;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #888;
+      }
+
+      .feature-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 0;
+        font-size: 13px;
+        color: #333;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .feature-row input {
+        margin: 0;
+        cursor: pointer;
+      }
+    `;
+    shadow.appendChild(style);
+
+    const gearButton = document.createElement('button');
+    gearButton.className = 'gear-button';
+    gearButton.type = 'button';
+    gearButton.textContent = '⚙';
+    gearButton.title = 'New Arrivals Changes settings';
+    gearButton.setAttribute('aria-label', 'New Arrivals Changes settings');
+
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+
+    const title = document.createElement('p');
+    title.className = 'panel-title';
+    title.textContent = 'New Arrivals Changes';
+    panel.appendChild(title);
+
+    for (const feature of FEATURES) {
+      const row = document.createElement('label');
+      row.className = 'feature-row';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = isFeatureEnabled(feature.id);
+      checkbox.addEventListener('change', () => {
+        GM_setValue(storageKey(feature.id), checkbox.checked);
+        log(`${feature.id} ${checkbox.checked ? 'enabled' : 'disabled'}`);
+        setFeatureRunning(feature, checkbox.checked);
+      });
+
+      const labelText = document.createElement('span');
+      labelText.textContent = feature.label;
+
+      row.appendChild(checkbox);
+      row.appendChild(labelText);
+      panel.appendChild(row);
+    }
+
+    gearButton.addEventListener('click', () => {
+      const open = panel.classList.toggle('open');
+      gearButton.classList.toggle('open', open);
+    });
+
+    //* Clicking anywhere outside the widget closes the panel
+    document.addEventListener('click', (event) => {
+      if (!panel.classList.contains('open')) return;
+      if (event.composedPath().includes(host)) return;
+      panel.classList.remove('open');
+      gearButton.classList.remove('open');
+    });
+
+    shadow.appendChild(gearButton);
+    shadow.appendChild(panel);
+    document.body.appendChild(host);
+    log('Settings panel ready');
   }
 
   //* ===========================================================================
@@ -106,7 +317,7 @@
       );
     }
 
-    setInterval(async () => {
+    const intervalId = setInterval(async () => {
       const cycle = ++pollCount;
       log(`Poll #${cycle} starting`);
 
@@ -126,6 +337,12 @@
 
       newShipments.forEach((shipment) => notifiedShipments.add(shipment.shipment_id));
     }, REFRESH_INTERVAL);
+
+    //* Cleanup: stop polling. Re-enabling reseeds from the current arrivals list.
+    return () => {
+      clearInterval(intervalId);
+      log('Feature stopped');
+    };
 
     //* Always resolves to an array so a transient failure skips a cycle instead of killing the interval.
     //* A logged-out session redirects to an HTML login page, so a non-JSON body is the signal to re-auth.
@@ -212,19 +429,26 @@
   //* Feature: zebra-stripe the arrivals table so rows are easier to scan
   //* ===========================================================================
 
+  //* The stylesheet is injected once and stays; the class on tbody is what
+  //* turns the striping on and off
+  let tableStylesInjected = false;
+
   function initTableStyling() {
     const { log, warn } = createLogger('table-style');
     const className = 'custom-table-colors';
 
-    GM_addStyle(`
-      tbody.${className} {
-        background-color: #ffffff;
-      }
+    if (!tableStylesInjected) {
+      GM_addStyle(`
+        tbody.${className} {
+          background-color: #ffffff;
+        }
 
-      tbody.${className} tr:nth-child(even) {
-        background-color: #e0e0e0 !important;
-      }
-    `);
+        tbody.${className} tr:nth-child(even) {
+          background-color: #e0e0e0 !important;
+        }
+      `);
+      tableStylesInjected = true;
+    }
 
     const tableEl = document.querySelector('.grid-table');
     if (!tableEl) {
@@ -240,5 +464,11 @@
 
     tbodyEl.classList.add(className);
     log('Applied table styling');
+
+    //* Cleanup: unstripe the table
+    return () => {
+      tbodyEl.classList.remove(className);
+      log('Removed table styling');
+    };
   }
 })();
