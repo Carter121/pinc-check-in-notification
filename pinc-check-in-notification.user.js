@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         New Arrivals Changes
 // @namespace    com.cartercarling.pinc-check-in-notification
-// @version      1.1.0
+// @version      1.1.1
 // @description  Quality-of-life fixes for the PINC shipments page (check-in notifications, table styling, and more)
 // @author       Carter
 // @match        https://abs-slc.pincsolutions.com/shipments*
+// @match        https://example.com
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=pincsolutions.com
 // @grant        GM_notification
-// @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @updateURL    https://carter121.github.io/pinc-check-in-notification/pinc-check-in-notification.user.js
@@ -33,6 +33,21 @@
       error: (...args) => console.error(prefix, ...args),
     };
   }
+
+  //* Injects CSS via a constructed stylesheet instead of a <style> element or
+  //* GM_addStyle, because the site's CSP (style-src) blocks injected inline
+  //* styles; adoptedStyleSheets are exempt from that directive.
+  //* target is `document` or a shadow root.
+  function adoptStyles(target, cssText) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(cssText);
+    target.adoptedStyleSheets = [...target.adoptedStyleSheets, sheet];
+  }
+
+  //* The striping stylesheet is adopted once and stays; the class on tbody is
+  //* what turns the striping on and off. Declared here (before the bootstrap
+  //* loop runs the feature inits) to avoid a temporal dead zone error.
+  let tableStylesInjected = false;
 
   //* ===========================================================================
   //* Feature registry & bootstrap
@@ -126,15 +141,20 @@
 
     const host = document.createElement('div');
     host.id = 'pinc-userscript-settings';
-    //* Max z-index so page overlays can't cover the button
-    host.style.cssText = 'position: fixed; bottom: 16px; right: 16px; z-index: 2147483647;';
 
     const shadow = host.attachShadow({ mode: 'closed' });
 
-    const style = document.createElement('style');
-    style.textContent = `
+    //* Positioning lives on :host inside the shadow sheet so no inline style
+    //* attribute is needed. Max z-index so page overlays can't cover the button.
+    adoptStyles(
+      shadow,
+      `
       :host {
         all: initial;
+        position: fixed;
+        bottom: 16px;
+        right: 16px;
+        z-index: 2147483647;
       }
 
       * {
@@ -206,8 +226,8 @@
         margin: 0;
         cursor: pointer;
       }
-    `;
-    shadow.appendChild(style);
+    `,
+    );
 
     const gearButton = document.createElement('button');
     gearButton.className = 'gear-button';
@@ -429,16 +449,14 @@
   //* Feature: zebra-stripe the arrivals table so rows are easier to scan
   //* ===========================================================================
 
-  //* The stylesheet is injected once and stays; the class on tbody is what
-  //* turns the striping on and off
-  let tableStylesInjected = false;
-
   function initTableStyling() {
     const { log, warn } = createLogger('table-style');
     const className = 'custom-table-colors';
 
     if (!tableStylesInjected) {
-      GM_addStyle(`
+      adoptStyles(
+        document,
+        `
         tbody.${className} {
           background-color: #ffffff;
         }
@@ -446,7 +464,8 @@
         tbody.${className} tr:nth-child(even) {
           background-color: #e0e0e0 !important;
         }
-      `);
+      `,
+      );
       tableStylesInjected = true;
     }
 
